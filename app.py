@@ -1,153 +1,121 @@
 
 import os
-import itertools
 from flask import Flask, request, jsonify, render_template_string
+import math
 
 app = Flask(__name__)
 
-# 初期設定
-DEMANDS_DEFAULT = [100, 180, 120]
-FEES_DEFAULT = [1000, 1500, 800]
 
+# =========================
+# 最適配分を計算する部分
+# =========================
 
 def optimize(supply, budget, demands, fees, weight, floor_pct):
+
+    minimums = [
+        math.ceil(d * floor_pct / 100)
+        for d in demands
+    ]
 
     best = None
     best_total = -1
     best_score = float("inf")
 
-    alpha = weight / 100
+    # 1kg単位で全パターンを調べる
+    for a in range(minimums[0], demands[0] + 1):
+        for b in range(minimums[1], demands[1] + 1):
 
-    # 3店舗への配分量を1kg単位で全探索
-    for a, b, c in itertools.product(
-        range(demands[0] + 1),
-        range(demands[1] + 1),
-        range(demands[2] + 1)
-    ):
+            remaining = supply - a - b
 
-        allocation = [a, b, c]
-        total = sum(allocation)
+            if remaining < minimums[2]:
+                continue
 
-        # 食品供給量の制約
-        if total > supply:
-            continue
+            max_c = min(demands[2], remaining)
 
-        # 各店舗の充足率
-        rates = [
-            allocation[i] / demands[i]
-            for i in range(3)
-        ]
+            for c in range(minimums[2], max_c + 1):
 
-        # 最低充足率の制約
-        if min(rates) * 100 < floor_pct - 1e-9:
-            continue
+                allocation = [a, b, c]
+                total = sum(allocation)
 
-        # 固定配送費
-        delivery_cost = sum(
-            fees[i]
-            for i in range(3)
-            if allocation[i] > 0
-        )
+                delivery_cost = sum(
+                    fees[i]
+                    for i in range(3)
+                    if allocation[i] > 0
+                )
 
-        # 輸送予算の制約
-        if delivery_cost > budget:
-            continue
+                if delivery_cost > budget:
+                    continue
 
-        # 総配分量が少ない場合は採用しない
-        if total < best_total:
-            continue
+                rates = [
+                    allocation[i] / demands[i]
+                    for i in range(3)
+                ]
 
-        # 公平性の計算
-        average = sum(rates) / 3
+                fairness_gap = max(rates) - min(rates)
 
-        deviation = sum(
-            abs(rate - average)
-            for rate in rates
-        ) / 3
+                cost_score = (
+                    delivery_cost / budget
+                    if budget > 0 else 0
+                )
 
-        # 公平性と配送費を組み合わせた評価値
-        score = (
-            alpha * deviation
-            + (1 - alpha) * delivery_cost / budget
-        )
+                w = weight / 100
 
-        # 第1優先：総配分量を最大化
-        # 第2優先：評価値を最小化
-        if (
-            total > best_total
-            or score < best_score - 1e-12
-        ):
-            best_total = total
-            best_score = score
-            best = allocation
+                score = (
+                    w * fairness_gap
+                    + (1 - w) * cost_score
+                )
 
-    # 実行可能な配分がない場合
+                if (
+                    total > best_total
+                    or (
+                        total == best_total
+                        and score < best_score - 1e-12
+                    )
+                ):
+                    best_total = total
+                    best_score = score
+                    best = {
+                        "allocation": allocation,
+                        "total": total,
+                        "delivery_cost": delivery_cost,
+                        "rates": rates,
+                        "fairness_gap": fairness_gap
+                    }
+
     if best is None:
         return None
 
-    allocation = best
+    best["unused_food"] = supply - best["total"]
+    best["unused_budget"] = budget - best["delivery_cost"]
 
-    rates = [
-        allocation[i] / demands[i]
-        for i in range(3)
+    best["fairness_score"] = round(
+        (1 - best["fairness_gap"]) * 100, 1
+    )
+
+    best["rates_percent"] = [
+        round(r * 100, 1)
+        for r in best["rates"]
     ]
 
-    delivery_cost = sum(
-        fees[i]
-        for i in range(3)
-        if allocation[i] > 0
-    )
-
-    average = sum(rates) / 3
-
-    fairness = 100 * (
-        1 - sum(abs(r - average) for r in rates) / 3
-    )
-
-    minimum = 100 * min(rates)
-
-    rate_sum = sum(rates)
-    square_sum = sum(r ** 2 for r in rates)
-
-    jain = (
-        100 * rate_sum ** 2 / (3 * square_sum)
-        if square_sum > 0 else 0
-    )
-
-    remaining = (
-        100 * (1 - delivery_cost / budget)
-        if budget > 0 else 0
-    )
-
-    efficiency = (
-        1000 * sum(allocation) / delivery_cost
-        if delivery_cost > 0 else None
-    )
-
-    return {
-        "allocation": allocation,
-        "rates": [r * 100 for r in rates],
-        "total": sum(allocation),
-        "delivery_cost": delivery_cost,
-        "fairness": fairness,
-        "minimum": minimum,
-        "jain": jain,
-        "remaining": remaining,
-        "efficiency": efficiency
-    }
+    return best
 
 
+# =========================
+# Webアプリの画面
+# =========================
 
-HTML = """
+HTML = r"""
 <!DOCTYPE html>
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
 <title>フードバンク最適配分システム</title>
 
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 
+<style>
 
 :root {
     --green: #244B3C;
@@ -184,8 +152,6 @@ header {
 
 header h1 {
     font-size: clamp(23px, 4vw, 32px);
-    font-weight: 700;
-    letter-spacing: 0.04em;
     margin: 0 0 8px;
 }
 
@@ -207,13 +173,12 @@ main {
     border: 1px solid var(--border);
     border-radius: 12px;
     margin-bottom: 22px;
-    box-shadow: 0 3px 12px rgba(36, 75, 60, 0.05);
+    box-shadow: 0 3px 12px rgba(36,75,60,0.05);
 }
 
 h2 {
     color: var(--green);
     font-size: 20px;
-    font-weight: 700;
     padding-bottom: 12px;
     margin: 0 0 20px;
     border-bottom: 2px solid var(--green-pale);
@@ -240,7 +205,6 @@ label {
     font-size: 14px;
     font-weight: 600;
     margin-bottom: 7px;
-    color: var(--text);
 }
 
 input {
@@ -251,13 +215,11 @@ input {
     background: #FEFEFC;
     color: var(--text);
     font-size: 16px;
-    transition: border-color 0.2s, box-shadow 0.2s;
 }
 
 input:focus {
     outline: none;
     border-color: var(--green-light);
-    box-shadow: 0 0 0 3px rgba(120, 145, 124, 0.16);
 }
 
 button {
@@ -270,12 +232,11 @@ button {
     font-size: 16px;
     font-weight: 600;
     cursor: pointer;
-    transition: background 0.2s, transform 0.2s;
+    margin-top: 15px;
 }
 
 button:hover {
     background: var(--green-dark);
-    transform: translateY(-1px);
 }
 
 .result-grid {
@@ -289,7 +250,6 @@ button:hover {
     padding: 19px;
     border-left: 4px solid var(--green-light);
     border-radius: 7px;
-    color: var(--text);
     font-size: 14px;
 }
 
@@ -298,11 +258,6 @@ button:hover {
     font-size: 25px;
     color: var(--green);
     margin-top: 8px;
-}
-
-.error {
-    color: #B33A32;
-    font-weight: 600;
 }
 
 table {
@@ -321,18 +276,30 @@ th {
 td {
     padding: 12px 8px;
     border-bottom: 1px solid var(--border);
+    text-align: center;
 }
 
 tr:nth-child(even) {
     background: #F7F8F4;
 }
 
-canvas {
-    max-width: 100%;
-    margin-top: 15px;
+.chart-area {
+    margin-top: 25px;
+    position: relative;
+    height: 300px;
 }
 
-@media (max-width: 600px) {
+.error {
+    color: #B33A32;
+    font-weight: 600;
+}
+
+.note {
+    font-size: 13px;
+    color: var(--muted);
+}
+
+@media(max-width:600px) {
     main {
         margin-top: 20px;
         padding: 0 13px 30px;
@@ -357,27 +324,24 @@ canvas {
         font-size: 18px;
     }
 
-    .result strong {
-        font-size: 23px;
-    }
-
     table {
-        min-width: 600px;
+        font-size: 12px;
     }
 }
 
+</style>
 </head>
 
 <body>
 
 <header>
-    <h1> フードバンク最適配分システム </h1>
+    <h1>フードバンク最適配分システム</h1>
     <p>食品配分・公平性・輸送費の最適化</p>
 </header>
 
 <main>
 
-<div class="card">
+<section class="card">
     <h2>① 基本条件</h2>
 
     <div class="grid">
@@ -388,72 +352,127 @@ canvas {
 
         <div>
             <label>輸送予算（円）</label>
-            <input id="budget" type="number" value="4000" min="1">
+            <input id="budget" type="number" value="4000" min="0">
         </div>
     </div>
-</div>
+</section>
 
-<div class="card">
+
+<section class="card">
     <h2>② 各店舗の条件</h2>
 
     <div class="grid">
         <div>
             <label>店舗Aの需要量（kg）</label>
-            <input id="dA" type="number" value="100" min="1">
+            <input id="demandA" type="number" value="100" min="0">
         </div>
 
         <div>
             <label>店舗Aの固定配送費（円）</label>
-            <input id="fA" type="number" value="1000" min="0">
+            <input id="feeA" type="number" value="1000" min="0">
         </div>
 
         <div>
             <label>店舗Bの需要量（kg）</label>
-            <input id="dB" type="number" value="180" min="1">
+            <input id="demandB" type="number" value="180" min="0">
         </div>
 
         <div>
             <label>店舗Bの固定配送費（円）</label>
-            <input id="fB" type="number" value="1500" min="0">
+            <input id="feeB" type="number" value="1500" min="0">
         </div>
 
         <div>
             <label>店舗Cの需要量（kg）</label>
-            <input id="dC" type="number" value="120" min="1">
+            <input id="demandC" type="number" value="120" min="0">
         </div>
 
         <div>
             <label>店舗Cの固定配送費（円）</label>
-            <input id="fC" type="number" value="800" min="0">
+            <input id="feeC" type="number" value="800" min="0">
         </div>
     </div>
-</div>
+</section>
 
-<div class="card">
+
+<section class="card">
     <h2>③ 政策条件</h2>
 
-    <label>公平性の重み（%）</label>
-    <input id="weight" type="number" value="50" min="0" max="100">
+    <div class="grid">
+        <div>
+            <label>公平性の重み（%）</label>
+            <input id="weight" type="number" value="50" min="0" max="100">
+        </div>
 
-    <label style="margin-top:15px">
-        最低充足率（%）
-    </label>
-    <input id="floor" type="number" value="0" min="0" max="100">
+        <div>
+            <label>最低充足率（%）</label>
+            <input id="floor" type="number" value="0" min="0" max="100">
+        </div>
+    </div>
 
     <p class="note">
         公平性の重みを大きくすると、各店舗の充足率の差を小さくすることを重視します。
         最低充足率は、各店舗に必ず確保する充足率の下限です。
     </p>
-</div>
 
-<div class="card">
-    <button onclick="calculate()">♡ 最適配分を計算する ♡</button>
+    <button onclick="calculate()">最適配分を計算する</button>
+
     <p id="error" class="error"></p>
-</div>
+</section>
 
-<div class="card">
+
+<section class="card" id="resultSection" style="display:none;">
+    <h2>④ 最適配分の結果</h2>
+
+    <div class="result-grid">
+        <div class="result">
+            配分された食品の合計
+            <strong id="total"></strong>
+        </div>
+
+        <div class="result">
+            使用した輸送費
+            <strong id="cost"></strong>
+        </div>
+
+        <div class="result">
+            公平性スコア
+            <strong id="fairness"></strong>
+        </div>
+
+        <div class="result">
+            残った食品
+            <strong id="unused"></strong>
+        </div>
+    </div>
+
+    <h3>店舗ごとの配分量</h3>
+
+    <table>
+        <thead>
+            <tr>
+                <th>店舗</th>
+                <th>配分量</th>
+                <th>需要量</th>
+                <th>充足率</th>
+            </tr>
+        </thead>
+
+        <tbody id="resultTable"></tbody>
+    </table>
+
+    <div class="chart-area">
+        <canvas id="allocationChart"></canvas>
+    </div>
+</section>
+
+
+<section class="card">
     <h2>⑦ シミュレーション比較</h2>
-    <p>公平性の重みを変えて、最適配分の変化を比較します。</p>
+
+    <p>
+        公平性の重みを変えて、最適配分の変化を比較します。
+    </p>
 
     <button onclick="compareScenarios()">
         5パターンを一括比較する
@@ -461,64 +480,56 @@ canvas {
 
     <p id="compareError" class="error"></p>
 
-    <div id="comparisonResults" style="display:none">
+    <div id="compareSection" style="display:none;">
 
-        <div style="overflow-x:auto; margin-top:20px;">
-            <table id="comparisonTable"></table>
+        <h3>公平性の重みと配分量の比較</h3>
+
+        <div class="chart-area">
+            <canvas id="compareChart"></canvas>
         </div>
 
-        <h3>店舗別配分量の比較</h3>
-        <canvas id="comparisonChart"></canvas>
+        <h3>比較結果</h3>
 
-        <h3>配送費の比較</h3>
-        <canvas id="costChart"></canvas>
+        <table>
+            <thead>
+                <tr>
+                    <th>公平性の重み</th>
+                    <th>店舗A</th>
+                    <th>店舗B</th>
+                    <th>店舗C</th>
+                    <th>合計</th>
+                </tr>
+            </thead>
+
+            <tbody id="compareTable"></tbody>
+        </table>
+
     </div>
-</div>
-
-<div id="results" style="display:none">
-
-    <div class="card">
-        <h2>④ 最適配分結果</h2>
-        <div class="result-grid" id="resultGrid"></div>
-    </div>
-
-    <div class="card">
-        <h2>⑤ 店舗別配分量</h2>
-        <canvas id="allocationChart"></canvas>
-    </div>
-
-    <div class="card">
-        <h2>⑥ 店舗別充足率</h2>
-        <canvas id="rateChart"></canvas>
-    </div>
-
-</div>
+</section>
 
 </main>
 
-
 <script>
-let allocationChart;
-let rateChart;
-let comparisonChart;
-let costChart;
+let allocationChart = null;
+let compareChart = null;
 
-// 入力値をまとめる
+
 function getValues() {
+
     return {
         supply: Number(document.getElementById("supply").value),
         budget: Number(document.getElementById("budget").value),
 
         demands: [
-            Number(document.getElementById("dA").value),
-            Number(document.getElementById("dB").value),
-            Number(document.getElementById("dC").value)
+            Number(document.getElementById("demandA").value),
+            Number(document.getElementById("demandB").value),
+            Number(document.getElementById("demandC").value)
         ],
 
         fees: [
-            Number(document.getElementById("fA").value),
-            Number(document.getElementById("fB").value),
-            Number(document.getElementById("fC").value)
+            Number(document.getElementById("feeA").value),
+            Number(document.getElementById("feeB").value),
+            Number(document.getElementById("feeC").value)
         ],
 
         weight: Number(document.getElementById("weight").value),
@@ -526,325 +537,120 @@ function getValues() {
     };
 }
 
-// 入力チェック
+
 function validateValues(v) {
-    if (
-        !Number.isInteger(v.supply) ||
-        !Number.isInteger(v.budget) ||
-        v.supply < 0 ||
-        v.budget <= 0 ||
-        v.demands.some(x => !Number.isInteger(x) || x <= 0) ||
-        v.fees.some(x => !Number.isInteger(x) || x < 0) ||
-        !Number.isFinite(v.weight) ||
-        v.weight < 0 || v.weight > 100 ||
-        !Number.isFinite(v.floor) ||
-        v.floor < 0 || v.floor > 100
-    ) {
-        return "入力値を確認してね。需要量は1以上の整数、配送費は0以上の整数で入力してね。";
+
+    const numbers = [
+        v.supply, v.budget,
+        ...v.demands, ...v.fees,
+        v.weight, v.floor
+    ];
+
+    if (numbers.some(n => !Number.isFinite(n) || n < 0)) {
+        return "すべての項目に0以上の数値を入力してね。";
     }
 
-    return "";
+    if (v.demands.some(d => d <= 0)) {
+        return "各店舗の需要量は1以上にしてね。";
+    }
+
+    if (v.weight > 100 || v.floor > 100) {
+        return "公平性の重みと最低充足率は100以下にしてね。";
+    }
+
+    if (v.demands.some(d => !Number.isInteger(d)) ||
+        !Number.isInteger(v.supply)) {
+        return "食品供給量と需要量は整数で入力してね。";
+    }
+
+    return null;
 }
 
 
-// ① 最適配分を計算
+async function sendCalculation(v) {
+
+    const response = await fetch("/optimize", {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json"
+        },
+        body: JSON.stringify(v)
+    });
+
+    return await response.json();
+}
+
+
 async function calculate() {
 
-    const values = getValues();
-    const error = document.getElementById("error");
+    const v = getValues();
+    const error = validateValues(v);
 
-    error.textContent = "";
+    document.getElementById("error").textContent = "";
 
-    const validationError = validateValues(values);
-
-    if (validationError) {
-        error.textContent = validationError;
-        return;
+    if (error) {
+        document.getElementById("error").textContent = error;
+        return null;
     }
 
-    error.textContent = "計算中です…";
-
     try {
-        const response = await fetch("/optimize", {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json"
-            },
-            body: JSON.stringify(values)
-        });
 
-        const data = await response.json();
+        const data = await sendCalculation(v);
 
-        if (!response.ok) {
-            throw new Error(data.error || "計算に失敗しました。");
+        if (data.error) {
+            document.getElementById("error").textContent = data.error;
+            return null;
         }
 
-        if (!data.success) {
-            document.getElementById("results").style.display = "none";
-            error.textContent =
-                "この条件では実行可能な配分が見つかりませんでした。";
-            return;
-        }
+        document.getElementById("resultSection").style.display = "block";
 
-        error.textContent = "";
+        document.getElementById("total").textContent =
+            data.total + " kg";
 
-        document.getElementById("results").style.display = "block";
+        document.getElementById("cost").textContent =
+            data.delivery_cost.toLocaleString() + " 円";
 
-        const r = data.result;
+        document.getElementById("fairness").textContent =
+            data.fairness_score + " 点";
 
-        // 結果カード
-        const items = [
-            ["総配分量", r.total + " kg"],
-            ["配送費", r.delivery_cost.toLocaleString() + " 円"],
-            ["公平性指標", r.fairness.toFixed(2) + " %"],
-            ["最低充足率", r.minimum.toFixed(2) + " %"],
-            ["Jain公平性指数", r.jain.toFixed(2) + " %"],
-            ["予算残存率", r.remaining.toFixed(2) + " %"],
-            [
-                "1000円あたりの配分量",
-                r.efficiency === null
-                    ? "算出不可"
-                    : r.efficiency.toFixed(2) + " kg"
-            ]
-        ];
+        document.getElementById("unused").textContent =
+            data.unused_food + " kg";
 
-        document.getElementById("resultGrid").innerHTML =
-            items.map(item => `
-                <div class="result">
-                    ${item[0]}
-                    <strong>${item[1]}</strong>
-                </div>
+        const names = ["A", "B", "C"];
+
+        document.getElementById("resultTable").innerHTML =
+            names.map((name, i) => `
+                <tr>
+                    <td>店舗${name}</td>
+                    <td>${data.allocation[i]} kg</td>
+                    <td>${v.demands[i]} kg</td>
+                    <td>${data.rates_percent[i]}%</td>
+                </tr>
             `).join("");
 
-        const labels = ["店舗A", "店舗B", "店舗C"];
+        if (allocationChart) {
+            allocationChart.destroy();
+        }
 
-        // 前のグラフを削除
-        if (allocationChart) allocationChart.destroy();
-        if (rateChart) rateChart.destroy();
-
-        // 配分量グラフ
         allocationChart = new Chart(
             document.getElementById("allocationChart"),
             {
                 type: "bar",
                 data: {
-                    labels: labels,
+                    labels: ["店舗A", "店舗B", "店舗C"],
                     datasets: [{
-    label: "配分量（kg）",
-    data: r.allocation,
-    backgroundColor: [
-        "#244B3C",
-        "#78917C",
-        "#D5A45B"
-    ],
-    borderRadius: 5
-}]
+                        label: "配分量（kg）",
+                        data: data.allocation,
+                        backgroundColor: [
+                            "#244B3C",
+                            "#78917C",
+                            "#D5A45B"
+                        ]
+                    }]
                 },
                 options: {
                     responsive: true,
-                    scales: {
-                        y: {
-                            beginAtZero: true,
-                            title: {
-                                display: true,
-                                text: "配分量（kg）"
-                            }
-                        }
-                    }
-                }
-            }
-        );
-
-        // 充足率グラフ
-        rateChart = new Chart(
-            document.getElementById("rateChart"),
-            {
-                type: "bar",
-                data: {
-                    labels: labels,
-                    datasets: [{
-    label: "充足率（%）",
-    data: r.rates,
-    backgroundColor: [
-        "#244B3C",
-        "#78917C",
-        "#D5A45B"
-    ],
-    borderRadius: 5
-}]
-                },
-                options: {
-                    responsive: true,
-                    scales: {
-                        y: {
-                            beginAtZero: true,
-                            max: 100,
-                            title: {
-                                display: true,
-                                text: "充足率（%）"
-                            }
-                        }
-                    }
-                }
-            }
-        );
-
-    } catch (e) {
-        error.textContent = e.message;
-    }
-}
-
-
-// ② 5パターンを比較
-async function compareScenarios() {
-
-    const values = getValues();
-
-    const error = document.getElementById("compareError");
-
-    error.textContent = "";
-
-    const validationError = validateValues(values);
-
-    if (validationError) {
-        error.textContent = validationError;
-        return;
-    }
-
-    error.textContent = "5パターンを計算中です…";
-
-    document.getElementById("comparisonResults").style.display = "none";
-
-    try {
-
-        const response = await fetch("/compare", {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json"
-            },
-            body: JSON.stringify(values)
-        });
-
-        const data = await response.json();
-
-        if (!response.ok) {
-            throw new Error(data.error || "比較に失敗しました。");
-        }
-
-        const results = data.results;
-
-        // 比較表
-        const table = document.getElementById("comparisonTable");
-
-        table.innerHTML = `
-            <tr>
-                <th>重み</th>
-                <th>A</th>
-                <th>B</th>
-                <th>C</th>
-                <th>配送費</th>
-                <th>公平性</th>
-                <th>最低充足率</th>
-            </tr>
-        `;
-
-        results.forEach(r => {
-
-            const row = document.createElement("tr");
-
-            const values = r.feasible
-                ? [
-                    r.weight + "%",
-                    ...r.allocation.map(x => x + "kg"),
-                    r.delivery_cost.toLocaleString() + "円",
-                    r.fairness.toFixed(2) + "%",
-                    r.minimum.toFixed(2) + "%"
-                ]
-                : [
-                    r.weight + "%",
-                    "実行不可",
-                    "実行不可",
-                    "実行不可",
-                    "—",
-                    "—",
-                    "—"
-                ];
-
-            values.forEach(value => {
-                const cell = document.createElement("td");
-                cell.textContent = value;
-                row.appendChild(cell);
-            });
-
-            table.appendChild(row);
-        });
-
-        // グラフを作り直す
-        if (comparisonChart) comparisonChart.destroy();
-        if (costChart) costChart.destroy();
-
-        const labels = results.map(r => r.weight + "%");
-
-        comparisonChart = new Chart(
-            document.getElementById("comparisonChart"),
-            {
-                type: "line",
-                data: {
-                    labels: labels,
-                    datasets: [
-                        {
-    label: "店舗A",
-    data: results.map(r => r.allocation[0]),
-    borderColor: "#244B3C",
-    backgroundColor: "#244B3C",
-    tension: 0.3
-}
-                        {
-    label: "店舗B",
-    data: results.map(r => r.allocation[0]),
-    borderColor: "#244B3C",
-    backgroundColor: "#244B3C",
-    tension: 0.3
-}
-                        {
-    label: "店舗C",
-    data: results.map(r => r.allocation[0]),
-    borderColor: "#244B3C",
-    backgroundColor: "#244B3C",
-    tension: 0.3
-}
-                    ]
-                },
-                options: {
-                    responsive: true,
-                    scales: {
-                        y: {
-                            beginAtZero: true,
-                            title: {
-                                display: true,
-                                text: "配分量（kg）"
-                            }
-                        }
-                    }
-                }
-            }
-        );
-
-        costChart = new Chart(
-            document.getElementById("costChart"),
-            {
-                type: "bar",
-                data: {
-                    labels: labels,
-                    datasets: [{
-    label: "配送費（円）",
-    data: results.map(r => r.delivery_cost),
-    backgroundColor: "#78917C",
-    borderRadius: 5
-}]
-                },
-                options: {
-                    responsive: true,
+                    maintainAspectRatio: false,
                     scales: {
                         y: {
                             beginAtZero: true
@@ -854,135 +660,166 @@ async function compareScenarios() {
             }
         );
 
-        document.getElementById("comparisonResults").style.display = "block";
-        error.textContent = "";
+        return data;
 
     } catch (e) {
-        error.textContent = e.message;
+
+        document.getElementById("error").textContent =
+            "計算に失敗したよ。ページを再読み込みしてみてね。";
+
+        return null;
     }
 }
-</script>
 
+
+async function compareScenarios() {
+
+    const v = getValues();
+    const error = validateValues(v);
+
+    document.getElementById("compareError").textContent = "";
+
+    if (error) {
+        document.getElementById("compareError").textContent = error;
+        return;
+    }
+
+    const weights = [0, 25, 50, 75, 100];
+    const results = [];
+
+    for (const w of weights) {
+
+        const data = await sendCalculation({
+            ...v,
+            weight: w
+        });
+
+        if (data.error) {
+            document.getElementById("compareError").textContent =
+                data.error;
+            return;
+        }
+
+        results.push(data);
+    }
+
+    document.getElementById("compareSection").style.display = "block";
+
+    document.getElementById("compareTable").innerHTML =
+        results.map((r, i) => `
+            <tr>
+                <td>${weights[i]}%</td>
+                <td>${r.allocation[0]} kg</td>
+                <td>${r.allocation[1]} kg</td>
+                <td>${r.allocation[2]} kg</td>
+                <td>${r.total} kg</td>
+            </tr>
+        `).join("");
+
+    if (compareChart) {
+        compareChart.destroy();
+    }
+
+    compareChart = new Chart(
+        document.getElementById("compareChart"),
+        {
+            type: "line",
+            data: {
+                labels: weights.map(w => w + "%"),
+                datasets: [
+                    {
+                        label: "店舗A",
+                        data: results.map(r => r.allocation[0]),
+                        borderColor: "#244B3C",
+                        backgroundColor: "#244B3C",
+                        tension: 0.2
+                    },
+                    {
+                        label: "店舗B",
+                        data: results.map(r => r.allocation[1]),
+                        borderColor: "#78917C",
+                        backgroundColor: "#78917C",
+                        tension: 0.2
+                    },
+                    {
+                        label: "店舗C",
+                        data: results.map(r => r.allocation[2]),
+                        borderColor: "#D5A45B",
+                        backgroundColor: "#D5A45B",
+                        tension: 0.2
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: {
+                    y: {
+                        beginAtZero: true
+                    }
+                }
+            }
+        }
+    );
+}
+
+</script>
 
 </body>
 </html>
 """
 
+
+# =========================
+# Flaskの処理
+# =========================
+
 @app.route("/")
-def home():
+def index():
     return render_template_string(HTML)
 
 
 @app.route("/optimize", methods=["POST"])
-def run_optimization():
+def calculate_api():
+
+    data = request.get_json()
 
     try:
-        data = request.get_json()
-
         supply = int(data["supply"])
-        budget = int(data["budget"])
+        budget = float(data["budget"])
         demands = [int(x) for x in data["demands"]]
-        fees = [int(x) for x in data["fees"]]
+        fees = [float(x) for x in data["fees"]]
         weight = float(data["weight"])
-        floor = float(data["floor"])
+        floor_pct = float(data["floor"])
 
-        if supply < 0 or budget <= 0:
-            raise ValueError("供給量または予算が不正です。")
+        if supply < 0 or budget < 0:
+            return jsonify({"error": "供給量と予算は0以上にしてね。"})
 
         if len(demands) != 3 or len(fees) != 3:
-            raise ValueError("店舗は3店舗分入力してください。")
+            return jsonify({"error": "店舗の条件を確認してね。"})
 
-        if any(x <= 0 for x in demands):
-            raise ValueError("需要量は1以上にしてください。")
+        if any(d <= 0 for d in demands):
+            return jsonify({"error": "需要量は1以上にしてね。"})
 
-        if any(x < 0 for x in fees):
-            raise ValueError("配送費は0以上にしてください。")
+        if any(f < 0 for f in fees):
+            return jsonify({"error": "配送費は0以上にしてね。"})
 
-        if not 0 <= weight <= 100:
-            raise ValueError("公平性の重みは0〜100です。")
-
-        if not 0 <= floor <= 100:
-            raise ValueError("最低充足率は0〜100です。")
+        if not 0 <= weight <= 100 or not 0 <= floor_pct <= 100:
+            return jsonify({"error": "割合は0〜100で入力してね。"})
 
         result = optimize(
-            supply,
-            budget,
-            demands,
-            fees,
-            weight,
-            floor
+            supply, budget, demands, fees, weight, floor_pct
         )
 
         if result is None:
-            return jsonify({"success": False})
+            return jsonify({
+                "error": "条件を満たす配分が見つからなかったよ。最低充足率や予算を確認してね。"
+            })
 
-        return jsonify({
-            "success": True,
-            "result": result
-        })
+        return jsonify(result)
 
-    except (ValueError, TypeError, KeyError) as e:
-        return jsonify({"error": str(e)}), 400
-
-
-@app.route("/compare", methods=["POST"])
-def compare():
-
-    try:
-        data = request.get_json()
-
-        supply = int(data["supply"])
-        budget = int(data["budget"])
-        demands = [int(x) for x in data["demands"]]
-        fees = [int(x) for x in data["fees"]]
-        floor = float(data["floor"])
-
-        if supply < 0 or budget <= 0:
-            raise ValueError("供給量または予算が不正です。")
-
-        if len(demands) != 3 or len(fees) != 3:
-            raise ValueError("店舗は3店舗分必要です。")
-
-        if any(x <= 0 for x in demands):
-            raise ValueError("需要量は1以上にしてください。")
-
-        if any(x < 0 for x in fees):
-            raise ValueError("配送費は0以上にしてください。")
-
-        if not 0 <= floor <= 100:
-            raise ValueError("最低充足率は0〜100です。")
-
-        results = []
-
-        for weight in [0, 25, 50, 75, 100]:
-
-            result = optimize(
-                supply,
-                budget,
-                demands,
-                fees,
-                weight,
-                floor
-            )
-
-            if result is None:
-                results.append({
-                    "weight": weight,
-                    "feasible": False
-                })
-
-            else:
-                result["weight"] = weight
-                result["feasible"] = True
-                results.append(result)
-
-        return jsonify({
-            "success": True,
-            "results": results
-        })
-
-    except (ValueError, TypeError, KeyError) as e:
-        return jsonify({"error": str(e)}), 400
+    except (ValueError, KeyError, TypeError):
+        return jsonify({"error": "入力内容を確認してね。"})
 
 
 if __name__ == "__main__":
@@ -991,3 +828,4 @@ if __name__ == "__main__":
         port=int(os.environ.get("PORT", 5000)),
         debug=False
     )
+
