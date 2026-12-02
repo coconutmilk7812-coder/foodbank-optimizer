@@ -148,198 +148,224 @@ HTML = """
 
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 
-<style>
+
+:root {
+    --green: #244B3C;
+    --green-dark: #19382D;
+    --green-light: #78917C;
+    --green-pale: #E8EEE7;
+    --ivory: #F5F1E7;
+    --white: #FFFFFF;
+    --gold: #D5A45B;
+    --text: #28352D;
+    --muted: #718078;
+    --border: #E1E5DC;
+}
+
 * {
     box-sizing: border-box;
 }
 
 body {
-    font-family: "Yu Gothic", sans-serif;
-    background: #FFF9FA;
+    font-family: "Noto Sans JP", "Yu Gothic", sans-serif;
+    background: var(--ivory);
     margin: 0;
-    color: #604B55;
+    color: var(--text);
+    line-height: 1.7;
 }
 
 header {
-    background: linear-gradient(135deg, #F8DDE6, #F4C9D8);
-    color: #80566A;
-    padding: 35px 18px;
+    background: var(--green);
+    color: white;
+    padding: 42px 20px;
     text-align: center;
+    border-bottom: 5px solid var(--gold);
 }
 
 header h1 {
-    font-size: 25px;
-    margin: 0 0 10px;
+    font-size: clamp(23px, 4vw, 32px);
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    margin: 0 0 8px;
 }
 
 header p {
-    margin: 0;
+    color: #E2E9E1;
     font-size: 14px;
+    margin: 0;
 }
 
 main {
-    max-width: 900px;
-    margin: 25px auto;
-    padding: 15px;
+    max-width: 1000px;
+    margin: 35px auto;
+    padding: 0 20px 40px;
 }
 
 .card {
-    background: white;
-    padding: 23px;
-    border-radius: 18px;
-    margin-bottom: 20px;
-    box-shadow: 0 4px 15px #DDAFC01C;
-    border: 1px solid #F5E5EB;
+    background: var(--white);
+    padding: 26px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    margin-bottom: 22px;
+    box-shadow: 0 3px 12px rgba(36, 75, 60, 0.05);
 }
 
 h2 {
-    color: #B87591;
-    font-size: 19px;
-    margin-top: 0;
+    color: var(--green);
+    font-size: 20px;
+    font-weight: 700;
+    padding-bottom: 12px;
+    margin: 0 0 20px;
+    border-bottom: 2px solid var(--green-pale);
 }
 
 h3 {
-    color: #A96F87;
-    font-size: 16px;
+    color: var(--green);
+    font-size: 17px;
+    margin-top: 28px;
+}
+
+p {
+    color: var(--muted);
 }
 
 .grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 15px;
+    gap: 20px;
 }
 
 label {
     display: block;
     font-size: 14px;
+    font-weight: 600;
     margin-bottom: 7px;
-    color: #806875;
+    color: var(--text);
 }
 
 input {
     width: 100%;
-    padding: 12px;
-    border: 1px solid #E8C8D5;
-    border-radius: 10px;
+    padding: 12px 14px;
+    border: 1px solid #CCD5CA;
+    border-radius: 7px;
+    background: #FEFEFC;
+    color: var(--text);
     font-size: 16px;
-    background: #FFFCFD;
-    color: #604B55;
+    transition: border-color 0.2s, box-shadow 0.2s;
 }
 
 input:focus {
     outline: none;
-    border-color: #C987A0;
-    box-shadow: 0 0 0 3px #F8DDE6;
+    border-color: var(--green-light);
+    box-shadow: 0 0 0 3px rgba(120, 145, 124, 0.16);
 }
 
 button {
-    background: #C987A0;
+    background: var(--green);
     color: white;
-    border: none;
-    padding: 15px;
+    border: 1px solid var(--green);
+    padding: 14px 20px;
     width: 100%;
-    border-radius: 12px;
+    border-radius: 7px;
     font-size: 16px;
-    font-weight: bold;
+    font-weight: 600;
     cursor: pointer;
-    transition: 0.2s;
+    transition: background 0.2s, transform 0.2s;
 }
 
 button:hover {
-    background: #B87591;
+    background: var(--green-dark);
     transform: translateY(-1px);
 }
 
 .result-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
+    gap: 14px;
 }
 
 .result {
-    background: #FFF1F5;
-    padding: 17px;
-    border-radius: 13px;
-    color: #806875;
+    background: var(--green-pale);
+    padding: 19px;
+    border-left: 4px solid var(--green-light);
+    border-radius: 7px;
+    color: var(--text);
     font-size: 14px;
 }
 
 .result strong {
     display: block;
-    font-size: 22px;
+    font-size: 25px;
+    color: var(--green);
     margin-top: 8px;
-    color: #A96F87;
 }
 
 .error {
-    color: #C04B65;
-    font-size: 14px;
+    color: #B33A32;
+    font-weight: 600;
 }
 
 table {
     width: 100%;
     border-collapse: collapse;
-    text-align: center;
+    color: var(--text);
     font-size: 14px;
 }
 
 th {
-    background: #F8DDE6;
-    color: #80566A;
-    padding: 12px 6px;
+    background: var(--green);
+    color: white;
+    padding: 12px 8px;
 }
 
 td {
-    padding: 12px 6px;
-    border-bottom: 1px solid #F3E2E9;
+    padding: 12px 8px;
+    border-bottom: 1px solid var(--border);
 }
 
 tr:nth-child(even) {
-    background: #FFFAFC;
+    background: #F7F8F4;
 }
 
 canvas {
     max-width: 100%;
+    margin-top: 15px;
 }
 
-.note {
-    background: #FFF1F5;
-    border-left: 4px solid #D69AB0;
-    padding: 13px;
-    border-radius: 8px;
-    font-size: 13px;
-    line-height: 1.7;
-}
-
-@media(max-width: 600px) {
+@media (max-width: 600px) {
     main {
-        margin: 12px auto;
-        padding: 10px;
+        margin-top: 20px;
+        padding: 0 13px 30px;
     }
 
     header {
-        padding: 27px 12px;
-    }
-
-    header h1 {
-        font-size: 21px;
+        padding: 32px 15px;
     }
 
     .card {
-        padding: 17px;
-        border-radius: 15px;
+        padding: 19px;
+        margin-bottom: 15px;
     }
 
     .grid,
     .result-grid {
         grid-template-columns: 1fr;
+        gap: 14px;
+    }
+
+    h2 {
+        font-size: 18px;
+    }
+
+    .result strong {
+        font-size: 23px;
     }
 
     table {
         min-width: 600px;
     }
 }
-</style>
+
 </head>
 
 <body>
@@ -604,15 +630,15 @@ async function calculate() {
                 data: {
                     labels: labels,
                     datasets: [{
-                        label: "配分量（kg）",
-                        data: r.allocation,
-                        backgroundColor: [
-                            "#E9AFC2",
-                            "#D78FAA",
-                            "#C987A0"
-                        ],
-                        borderRadius: 8
-                    }]
+    label: "配分量（kg）",
+    data: r.allocation,
+    backgroundColor: [
+        "#244B3C",
+        "#78917C",
+        "#D5A45B"
+    ],
+    borderRadius: 5
+}]
                 },
                 options: {
                     responsive: true,
@@ -637,15 +663,15 @@ async function calculate() {
                 data: {
                     labels: labels,
                     datasets: [{
-                        label: "充足率（%）",
-                        data: r.rates,
-                        backgroundColor: [
-                            "#E9AFC2",
-                            "#D78FAA",
-                            "#C987A0"
-                        ],
-                        borderRadius: 8
-                    }]
+    label: "充足率（%）",
+    data: r.rates,
+    backgroundColor: [
+        "#244B3C",
+        "#78917C",
+        "#D5A45B"
+    ],
+    borderRadius: 5
+}]
                 },
                 options: {
                     responsive: true,
@@ -767,32 +793,26 @@ async function compareScenarios() {
                     labels: labels,
                     datasets: [
                         {
-                            label: "店舗A",
-                            data: results.map(
-                                r => r.feasible ? r.allocation[0] : null
-                            ),
-                            borderColor: "#E9AFC2",
-                            backgroundColor: "#E9AFC2",
-                            tension: 0.25
-                        },
+    label: "店舗A",
+    data: results.map(r => r.allocation[0]),
+    borderColor: "#244B3C",
+    backgroundColor: "#244B3C",
+    tension: 0.3
+}
                         {
-                            label: "店舗B",
-                            data: results.map(
-                                r => r.feasible ? r.allocation[1] : null
-                            ),
-                            borderColor: "#D78FAA",
-                            backgroundColor: "#D78FAA",
-                            tension: 0.25
-                        },
+    label: "店舗B",
+    data: results.map(r => r.allocation[0]),
+    borderColor: "#244B3C",
+    backgroundColor: "#244B3C",
+    tension: 0.3
+}
                         {
-                            label: "店舗C",
-                            data: results.map(
-                                r => r.feasible ? r.allocation[2] : null
-                            ),
-                            borderColor: "#A96F87",
-                            backgroundColor: "#A96F87",
-                            tension: 0.25
-                        }
+    label: "店舗C",
+    data: results.map(r => r.allocation[0]),
+    borderColor: "#244B3C",
+    backgroundColor: "#244B3C",
+    tension: 0.3
+}
                     ]
                 },
                 options: {
@@ -817,13 +837,11 @@ async function compareScenarios() {
                 data: {
                     labels: labels,
                     datasets: [{
-                        label: "配送費（円）",
-                        data: results.map(
-                            r => r.feasible ? r.delivery_cost : null
-                        ),
-                        backgroundColor: "#DCA4B8",
-                        borderRadius: 8
-                    }]
+    label: "配送費（円）",
+    data: results.map(r => r.delivery_cost),
+    backgroundColor: "#78917C",
+    borderRadius: 5
+}]
                 },
                 options: {
                     responsive: true,
